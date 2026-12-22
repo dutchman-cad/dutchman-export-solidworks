@@ -21,6 +21,11 @@ namespace Dutchman.Export.Tests
             RolledBackTests();
             RootTests();
             DesignFileTests();
+            FrameTests();
+            SketchTests();
+            RegionTests();
+            ExtentTests();
+            BodyTests();
             Console.WriteLine(_passed + " passed, " + _failed + " failed");
             return _failed == 0 ? 0 : 1;
         }
@@ -165,6 +170,124 @@ namespace Dutchman.Export.Tests
             string r = W(ModelBuilder.Root("35.0.0", "Part1", "Default", units, new JArr(), new JArr(), new JArr(), new[] { "one" }));
             Check(r == "{\"schema\":\"dutchman-export.model/1\",\"source\":{\"app\":\"solidworks\",\"app_version\":\"35.0.0\",\"document\":\"Part1\",\"configuration\":\"Default\","
                 + "\"document_units\":{\"length\":\"swINCHES\",\"angle\":\"swDEGREES\"}},\"units\":\"mm\",\"parameters\":[],\"timeline\":[],\"bodies\":[],\"warnings\":[\"one\"]}", "root: " + r);
+        }
+
+        private static void Refused(Func<object> make, string reason)
+        {
+            try { make(); Check(false, "refused: " + reason); }
+            catch (InvalidOperationException ex) { Check(ex.Message.Contains(reason), "refused with '" + reason + "', got '" + ex.Message + "'"); }
+        }
+
+        /// <summary>The 13 numbers of a transform to a sketch with these axes and this origin, in meters.</summary>
+        private static double[] ToSketch(double[] o, double[] x, double[] y)
+        {
+            double[] z = Geo.Cross(x, y);
+            return new[] { x[0], y[0], z[0], x[1], y[1], z[1], x[2], y[2], z[2], -Geo.Dot(o, x), -Geo.Dot(o, y), -Geo.Dot(o, z), 1 };
+        }
+
+        private static void FrameTests()
+        {
+            string p = W(SketchFrame.FromModelToSketch(ToSketch(new[] { 0, 0, 0.005 }, new[] { 1.0, 0, 0 }, new[] { 0, 1.0, 0 })).Plane());
+            Check(p == "{\"origin\":[0,0,5],\"x_dir\":[1,0,0],\"y_dir\":[0,1,0],\"standard\":\"XY\",\"offset_mm\":5}", "front plane, moved: " + p);
+            p = W(SketchFrame.FromModelToSketch(ToSketch(new[] { 0, 0.002, 0 }, new[] { 1.0, 0, 0 }, new[] { 0, 0, -1.0 })).Plane());
+            Check(p.Contains("\"standard\":\"XZ\",\"offset_mm\":2"), "top plane: " + p);
+            p = W(SketchFrame.FromModelToSketch(ToSketch(new[] { 0.001, 0, 0.005 }, new[] { 1.0, 0, 0 }, new[] { 0, 1.0, 0 })).Plane());
+            Check(!p.Contains("standard") && p.Contains("\"origin\":[1,0,5]"), "an origin off the normal is not a standard plane: " + p);
+            double c = Math.Cos(0.3), s = Math.Sin(0.3);
+            SketchFrame tilted = SketchFrame.FromModelToSketch(ToSketch(new[] { 0.01, 0.02, 0.03 }, new[] { c, s, 0 }, new[] { 0, 0, 1.0 }));
+            Check(Geo.Close(tilted.OriginMm, new double[] { 10, 20, 30 }, 1e-9) && Geo.Close(tilted.X, new[] { c, s, 0 }, 1e-12), "a turned and moved sketch");
+            double[] scaled = ToSketch(new double[3], new[] { 1.0, 0, 0 }, new[] { 0, 1.0, 0 });
+            scaled[12] = 2;
+            Refused(delegate { return SketchFrame.FromModelToSketch(scaled); }, "scale");
+            double[] mirrored = { 1, 0, 0, 0, 1, 0, 0, 0, -1, 0, 0, 0, 1 };
+            Refused(delegate { return SketchFrame.FromModelToSketch(mirrored); }, "plain rotation");
+            Refused(delegate { return SketchFrame.FromModelToSketch(new double[9]); }, "incomplete");
+        }
+
+        private static SketchBuilder Sketch() { return new SketchBuilder("t1", "Sketch1", new JObj()); }
+
+        private static void Rectangle(SketchBuilder s, double x1, double y1, double x2, double y2)
+        {
+            s.AddLine(x1, y1, x2, y1, false);
+            s.AddLine(x2, y2, x2, y1, false); // drawn the other way round
+            s.AddLine(x2, y2, x1, y2, false);
+            s.AddLine(x1, y2, x1, y1, false);
+        }
+
+        private static void SketchTests()
+        {
+            SketchBuilder s = Sketch();
+            s.AddArc(0, 0, 0.01, 0, 0, 0.01, false, false);
+            s.AddArc(0, 0, 0.01, 0, 0, 0.01, true, true);
+            s.AddCircle(0.05, 0, 0.002, false);
+            s.AddPoint(0.05, 0);
+            s.AddPoint(0.07, 0);
+            string j = W(s.Build());
+            Check(j.Contains("{\"id\":\"a1\",\"center\":[0,0],\"start\":[10,0],\"end\":[0,10],\"radius_mm\":10,\"sweep_deg\":90,\"construction\":false}"), "arc: " + j);
+            Check(j.Contains("{\"id\":\"a2\",\"center\":[0,0],\"start\":[0,10],\"end\":[10,0],\"radius_mm\":10,\"sweep_deg\":270,\"construction\":true}"), "a clockwise arc is turned round: " + j);
+            Check(j.Contains("\"points\":[{\"id\":\"p1\",\"position\":[70,0]}]"), "a circle's center is not a point of its own: " + j);
+            Refused(delegate { return Sketch().AddArc(0, 0, 0.01, 0, 0, 0.02, false, false); }, "equally far");
+        }
+
+        private static void RegionTests()
+        {
+            SketchBuilder s = Sketch();
+            Rectangle(s, 0, 0, 0.04, 0.03);
+            s.AddCircle(0.01, 0.01, 0.005, false);
+            s.AddCircle(0.01, 0.01, 0.002, false);
+            s.AddCircle(0.06, 0.01, 0.002, false);
+            s.AddLine(0, 0, 0.04, 0.03, true);
+            string j = W(s.DefaultProfiles());
+            Check(j == "[{\"loops\":[{\"outer\":true,\"curves\":[\"l1\",\"l2\",\"l3\",\"l4\"]},{\"outer\":false,\"curves\":[\"c1\"]}]},"
+                + "{\"loops\":[{\"outer\":true,\"curves\":[\"c2\"]}]},{\"loops\":[{\"outer\":true,\"curves\":[\"c3\"]}]}]", "a hole, an island in it, and a separate circle: " + j);
+
+            SketchBuilder slot = Sketch();
+            slot.AddLine(0, 0, 0.02, 0, false);
+            slot.AddArc(0.02, 0.005, 0.02, 0, 0.02, 0.01, false, false);
+            slot.AddLine(0.02, 0.01, 0, 0.01, false);
+            slot.AddArc(0, 0.005, 0, 0, 0, 0.01, true, false);
+            Check(W(slot.DefaultProfiles()).Contains("[\"l1\",\"a1\",\"l2\",\"a2\"]"), "lines and arcs join into one loop");
+
+            SketchBuilder open = Sketch();
+            open.AddLine(0, 0, 0.01, 0, false);
+            Refused(delegate { return open.DefaultProfiles(); }, "open");
+            SketchBuilder branch = Sketch();
+            Rectangle(branch, 0, 0, 0.01, 0.01);
+            branch.AddLine(0, 0, 0.01, 0.01, false);
+            Refused(delegate { return branch.DefaultProfiles(); }, "branches");
+            SketchBuilder touching = Sketch();
+            touching.AddCircle(0, 0, 0.01, false);
+            touching.AddCircle(-0.005, 0, 0.005, false);
+            Refused(delegate { return touching.DefaultProfiles(); }, "touch");
+            SketchBuilder crossing = Sketch();
+            Rectangle(crossing, 0, 0.01, 0.04, 0.02);
+            Rectangle(crossing, 0.01, 0, 0.02, 0.04);
+            Refused(delegate { return crossing.DefaultProfiles(); }, "cross");
+            Refused(delegate { return Sketch().DefaultProfiles(); }, "no closed contour");
+        }
+
+        private static ExtrudeSide Side(string end, double depth) { return new ExtrudeSide { EndCondition = "swEndCond" + end, Depth = depth }; }
+
+        private static void ExtentTests()
+        {
+            Check(W(Extrusion.Extent(Side("Blind", 0.01), null, true)) == "{\"type\":\"distance\",\"distance_mm\":10,\"direction\":\"positive\"}", "blind");
+            Check(W(Extrusion.Extent(Side("Blind", 0.01), null, false)).Contains("\"negative\""), "blind, reversed");
+            Check(W(Extrusion.Extent(Side("MidPlane", 0.01), null, false)) == "{\"type\":\"distance\",\"distance_mm\":10,\"direction\":\"symmetric\"}", "mid-plane keeps the whole thickness");
+            Check(W(Extrusion.Extent(Side("ThroughAll", 0), null, false)) == "{\"type\":\"through_all\",\"direction\":\"negative\"}", "through all");
+            Check(W(Extrusion.Extent(Side("ThroughAll", 0), Side("ThroughAll", 0), true)).Contains("\"symmetric\""), "through all, both ways");
+            string two = "{\"type\":\"two_sides\",\"distance_mm\":10,\"distance2_mm\":4}";
+            Check(W(Extrusion.Extent(Side("Blind", 0.01), Side("Blind", 0.004), true)) == two, "two depths");
+            Check(W(Extrusion.Extent(Side("Blind", 0.004), Side("Blind", 0.01), false)) == two, "two depths, reversed");
+            Refused(delegate { return Extrusion.Extent(Side("UpToSurface", 0), null, true); }, "swEndCondUpToSurface");
+            Refused(delegate { return Extrusion.Extent(Side("Blind", 0.01), Side("ThroughAll", 0), true); }, "swEndCondThroughAll");
+            Refused(delegate { return Extrusion.Extent(Side("Blind", 0), null, true); }, "positive length");
+        }
+
+        private static void BodyTests()
+        {
+            string b = W(ModelBuilder.Body("Body1", new[] { 0.02, 0.015, 0.005, 1.2e-5, 3.8e-3, 0 }));
+            Check(b == "{\"name\":\"Body1\",\"volume_mm3\":12000,\"area_mm2\":3800,\"center_of_mass_mm\":[20,15,5]}", "body in mm: " + b);
+            Refused(delegate { return ModelBuilder.Body("Body1", new double[4]); }, "incomplete");
         }
 
         private static void DesignFileTests()
