@@ -8,8 +8,9 @@ namespace Dutchman.Export.Sw
 {
     /// <summary>
     /// Attaches to the SolidWorks that is already running and writes the open part's model.
-    ///   dutchman-export-solidworks-batch.exe OUT-BASE
-    /// writes OUT-BASE.model.json, or the next free name. It never starts or quits SolidWorks, never opens, changes,
+    ///   dutchman-export-solidworks-batch.exe OUT-BASE [LOG]
+    /// writes OUT-BASE.model.json, or the next free name. LOG, when given, gets each step before it is taken.
+    /// It never starts or quits SolidWorks, never opens, changes,
     /// saves, or closes a document, and never replaces a file.
     /// </summary>
     public static class Program
@@ -17,11 +18,17 @@ namespace Dutchman.Export.Sw
         [STAThread]
         public static int Main(string[] args)
         {
-            if (args.Length != 1)
+            if (args.Length != 1 && args.Length != 2)
             {
-                Console.Error.WriteLine("usage: dutchman-export-solidworks-batch OUT-BASE");
+                Console.Error.WriteLine("usage: dutchman-export-solidworks-batch OUT-BASE [LOG]");
                 return 2;
             }
+            if (args.Length == 2) CallLog.Open(args[1]);
+            using (new BusyFilter()) return Export(args[0]);
+        }
+
+        private static int Export(string outBase)
+        {
             try
             {
                 ISldWorks app = RunningSolidWorks.Attach();
@@ -34,7 +41,7 @@ namespace Dutchman.Export.Sw
                 }
                 PartReader reader = new PartReader(app, doc);
                 JObj model = reader.Read();
-                string script = DesignFiles.FreeScriptPath(Path.GetFullPath(args[0]));
+                string script = DesignFiles.FreeScriptPath(Path.GetFullPath(outBase));
                 string path = script.Substring(0, script.Length - ".solidcraft.json".Length) + ".model.json";
                 File.WriteAllText(path, Json.Write(model, true) + "\n", new UTF8Encoding(false));
                 // Only the file's name, so this output can go in a pull request as it is.
@@ -52,6 +59,11 @@ namespace Dutchman.Export.Sw
             }
             catch (Exception ex)
             {
+                if (BusyFilter.IsGone(ex))
+                {
+                    Console.Error.WriteLine("error: SolidWorks went away while the part was read");
+                    return 5;
+                }
                 Console.Error.WriteLine("error: " + ex);
                 return 1;
             }

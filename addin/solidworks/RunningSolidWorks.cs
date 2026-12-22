@@ -15,6 +15,7 @@ namespace Dutchman.Export.Sw
         /// <summary>The running SolidWorks, or an exception with one sentence saying why there is none.</summary>
         public static ISldWorks Attach()
         {
+            CallLog.Step("attach");
             try
             {
                 return (ISldWorks)Marshal.GetActiveObject(ProgId);

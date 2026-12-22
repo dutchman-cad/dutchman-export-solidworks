@@ -26,13 +26,16 @@ namespace Dutchman.Export.Sw
 
         public JObj Read()
         {
+            CallLog.Step("configuration");
             string configuration = Configuration();
             List<IFeature> features = new List<IFeature>();
             List<TreeItem> tree = ReadTree(features);
             JArr timeline = Timeline.Build(tree, configuration, _ctx);
             JArr parameters = new JArr();
+            CallLog.Step("equations");
             ReadGlobalVariables(parameters);
             ReadDimensions(features, parameters);
+            CallLog.Step("units and title");
             return ModelBuilder.Root(_app.RevisionNumber(), _doc.GetTitle(), configuration, DocumentUnits(),
                 parameters, timeline, new JArr(), _ctx.Warnings);
         }
@@ -72,12 +75,17 @@ namespace Dutchman.Export.Sw
             try
             {
                 item.Name = f.Name;
+                CallLog.Step("feature " + item.Name);
                 item.Type = Timeline.TypeName(f.GetTypeName2(), delegate { return f.GetTypeName(); });
                 item.Id = f.GetID();
                 item.RolledBack = f.IsRolledBack();
                 item.Suppressed = First<bool>(f.IsSuppressed2((int)swInConfigurationOpts_e.swThisConfiguration, null), "IsSuppressed2");
             }
-            catch (Exception ex) { item.Problem = ex.Message; }
+            catch (Exception ex)
+            {
+                if (BusyFilter.IsGone(ex)) throw;
+                item.Problem = ex.Message;
+            }
             return item;
         }
 
@@ -119,6 +127,7 @@ namespace Dutchman.Export.Sw
             HashSet<string> seen = new HashSet<string>();
             foreach (IFeature f in features)
             {
+                CallLog.Step("dimensions of " + f.Name);
                 IDisplayDimension shown = (IDisplayDimension)f.GetFirstDisplayDimension();
                 while (shown != null)
                 {
@@ -147,7 +156,11 @@ namespace Dutchman.Export.Sw
                 double value = First<double>(d.GetSystemValue3((int)swInConfigurationOpts_e.swThisConfiguration, null), "GetSystemValue3");
                 parameters.Add(Parameters.Dimension(d.FullName, quantity, value));
             }
-            catch (Exception ex) { _ctx.Warn("dimension " + name + ": left out: it could not be read: " + ex.Message); }
+            catch (Exception ex)
+            {
+                if (BusyFilter.IsGone(ex)) throw;
+                _ctx.Warn("dimension " + name + ": left out: it could not be read: " + ex.Message);
+            }
         }
 
         private static string Quantity(swDimensionParamType_e type)
