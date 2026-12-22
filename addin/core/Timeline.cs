@@ -30,7 +30,7 @@ namespace Dutchman.Export
         private static readonly HashSet<string> NotFeatures = new HashSet<string>
         {
             "CommentsFolder", "FavoriteFolder", "HistoryFolder", "SelectionSetFolder", "SensorFolder", "DocsFolder",
-            "DetailCabinet", "InkMarkupFolder", "EqnFolder", "MaterialFolder", "SolidBodyFolder", "SurfaceBodyFolder",
+            "DetailCabinet", "NotesAreaFtrFolder", "InkMarkupFolder", "EqnFolder", "MaterialFolder", "SolidBodyFolder", "SurfaceBodyFolder",
             "EnvFolder", "AmbientLight", "DirectionLight", "CutListFolder", "SubWeldFolder", "FtrFolder", Origin
         };
 

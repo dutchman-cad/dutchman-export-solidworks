@@ -143,6 +143,9 @@ namespace Dutchman.Export.Tests
             Check(unnumbered.Count == 2, "features without a number are never merged");
             JArr noOrigin = Timeline.Build(new List<TreeItem> { Item(1, "Plane1", "RefPlane") }, "Default", new ExportContext());
             Check(noOrigin.Count == 1, "without an origin no plane is taken for a built-in one");
+            ExportContext notes = new ExportContext();
+            JArr none = Timeline.Build(new List<TreeItem> { Item(1, "Annotations", "DetailCabinet", Item(17, "Notes", "NotesAreaFtrFolder"), Item(18, "Notes1___EndTag___", "NotesAreaFtrFolder")) }, "Default", notes);
+            Check(none.Count == 0 && notes.NotFeatures.Count == 3, "the folders inside Annotations are not features");
         }
 
         private static void RolledBackTests()
