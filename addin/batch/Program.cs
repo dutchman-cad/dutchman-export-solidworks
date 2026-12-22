@@ -10,8 +10,7 @@ namespace Dutchman.Export.Sw
     /// Attaches to the SolidWorks that is already running and writes the open part's model.
     ///   dutchman-export-solidworks-batch.exe OUT-BASE [LOG]
     /// writes OUT-BASE.model.json, or the next free name. LOG, when given, gets each step before it is taken.
-    /// It never starts or quits SolidWorks, never opens, changes,
-    /// saves, or closes a document, and never replaces a file.
+    /// It never starts or quits SolidWorks, never opens, changes, saves, or closes a document, and never replaces a file.
     /// </summary>
     public static class Program
     {
