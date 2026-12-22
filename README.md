@@ -4,15 +4,14 @@ Exports a SolidWorks part's feature history to a SolidCraft command script, from
 `cad-exporter` module and the sibling of [dutchman-export-inventor](https://github.com/dutchman-cad/dutchman-export-inventor)
 and [dutchman-export-fusion](https://github.com/dutchman-cad/dutchman-export-fusion).
 
-**This is the skeleton.** It lists a part's features and reads its parameters. It does not read any geometry yet, so it
-does not make a usable SolidCraft design. The plan is in
+It reads the features below and leaves out every other one by name, with the reason. The plan is in
 [issue 1](https://github.com/dutchman-cad/dutchman-export-solidworks/issues/1).
 
 ## Parts
 
 | Path | What it is |
 |---|---|
-| `addin/core/` | Pure logic: units (m to mm, radians to degrees), JSON, the timeline, and parameters. Compiles without SolidWorks. |
+| `addin/core/` | Pure logic: units (m to mm, radians to degrees), JSON, the timeline, parameters, and the translation of each feature. Compiles without SolidWorks. |
 | `addin/solidworks/` | Reads the open part through SolidWorks' API. Builds only where SolidWorks is installed. |
 | `addin/batch/` | `dutchman-export-solidworks-batch.exe`: attaches to the running SolidWorks and writes the open part's model. |
 | `addin/tests/` | Unit tests for `addin/core` (a small runner, no test framework). |
@@ -29,17 +28,24 @@ dutchman-export-solidworks-batch.exe OUT-BASE
 ```
 
 It writes `OUT-BASE.model.json`, or the next free name such as `OUT-BASE (2).model.json`. It only reads: it never starts
-or quits SolidWorks, never opens, changes, saves, or closes a document, and never moves the rollback bar.
+or quits SolidWorks, and never opens, changes, saves, or closes a document. To read what a feature picked, SolidWorks rolls
+the part back for a moment and then forward again. SolidWorks can then ask to save the part, although nothing changed.
 
 ## What is covered today
 
 - **Name and units**: the document's name, its active configuration, and the units it shows. The model itself is always in
   millimeters and degrees.
-- **Features**: every feature in tree order, with SolidWorks' own type name. Each is marked `unsupported` with the reason,
-  because geometry is not read yet. A sketch stands just before the first feature that uses it. Suppressed features and
-  features after the rollback bar are listed and marked as not part of the shape.
+- **Features**: every feature in tree order. A sketch stands just before the first feature that uses it. A feature that is
+  not translated is marked `unsupported` with SolidWorks' own type name and the reason. Suppressed features and features
+  after the rollback bar are listed and marked as not part of the shape.
+- **Bodies**: the volume, area, and center of every solid body, so that `validate` can compare them.
 - **Parameters**: the dimensions that drive the part, and global variables that are a plain number with or without a unit.
   A warning names each one it leaves out: dimensions that only measure, and global variables with a formula.
+
+| Feature | What is translated | What is left out, among others |
+|---|---|---|
+| Sketches | Lines, arcs, circles, and points, with construction marked | Splines, ellipses, text, and 3D sketches |
+| Extrudes | Bosses and cuts: to a depth, through all (cuts only), from the middle, and both ways. A draft and picked bodies work too | Thin walls, picked contours, another start than the sketch plane, a picked direction, and "up to" ends |
 
 Folders, the origin, and the built-in planes are not features. The program prints each one it passed over.
 
