@@ -7,8 +7,8 @@ using SolidWorks.Interop.swconst;
 namespace Dutchman.Export.Sw
 {
     /// <summary>
-    /// Reads the open part through SolidWorks' typed API into the neutral model. It only reads: it never edits, rebuilds,
-    /// saves, or closes the document, and never moves the rollback bar.
+    /// Reads the open part through SolidWorks' typed API into the neutral model. It only reads: it never edits,
+    /// saves, or closes the document. Reading what a feature picked makes SolidWorks roll the part back and forward again.
     /// </summary>
     public sealed class PartReader
     {
@@ -30,6 +30,7 @@ namespace Dutchman.Export.Sw
             string configuration = Configuration();
             List<IFeature> features = new List<IFeature>();
             List<TreeItem> tree = ReadTree(features);
+            ReadDefinitions(tree, features);
             JArr timeline = Timeline.Build(tree, configuration, _ctx);
             JArr parameters = new JArr();
             CallLog.Step("equations");
@@ -37,7 +38,7 @@ namespace Dutchman.Export.Sw
             ReadDimensions(features, parameters);
             CallLog.Step("units and title");
             return ModelBuilder.Root(_app.RevisionNumber(), _doc.GetTitle(), configuration, DocumentUnits(),
-                parameters, timeline, new JArr(), _ctx.Warnings);
+                parameters, timeline, Bodies(), _ctx.Warnings);
         }
 
         private string Configuration()
@@ -66,6 +67,47 @@ namespace Dutchman.Export.Sw
                 features.Add(f);
             }
             return tree;
+        }
+
+        /// <summary>
+        /// What defines each feature. This comes after the whole tree is read, because reading what a feature picked rolls
+        /// the part back for a moment, and the tree with it.
+        /// </summary>
+        private void ReadDefinitions(List<TreeItem> tree, List<IFeature> features)
+        {
+            FeatureReader reader = new FeatureReader(_doc);
+            int next = 0;
+            foreach (TreeItem item in tree)
+            {
+                // ReadTree adds a feature's children before the feature itself.
+                foreach (TreeItem child in item.Children) ReadDefinition(reader, child, features[next++]);
+                ReadDefinition(reader, item, features[next++]);
+            }
+        }
+
+        private static void ReadDefinition(FeatureReader reader, TreeItem item, IFeature f)
+        {
+            // A suppressed feature, or one after the rollback bar, is not part of the shape.
+            if (item.Problem != null || item.Suppressed || item.RolledBack) return;
+            CallLog.Step("definition of " + item.Name);
+            try { item.Data = reader.Read(f, item.Type); }
+            catch (Exception ex)
+            {
+                if (BusyFilter.IsGone(ex)) throw;
+                item.Problem = ex.Message;
+            }
+        }
+
+        // ---- bodies ----
+
+        /// <summary>Every solid body with its volume, area, and center, so that the rebuilt part can be checked.</summary>
+        private JArr Bodies()
+        {
+            CallLog.Step("bodies");
+            JArr bodies = new JArr();
+            IEnumerable found = ((IPartDoc)_doc).GetBodies2((int)swBodyType_e.swSolidBody, false) as IEnumerable;
+            if (found != null) foreach (IBody2 body in found) bodies.Add(ModelBuilder.Body(body.Name, (double[])body.GetMassProperties(1)));
+            return bodies;
         }
 
         /// <summary>One feature as plain values. A feature that cannot be read is still listed, with the reason.</summary>

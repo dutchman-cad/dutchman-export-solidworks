@@ -19,6 +19,7 @@ namespace Dutchman.Export.Tests
             TypeNameTests();
             TimelineTests();
             RolledBackTests();
+            ExtrudeFeatureTests();
             RootTests();
             DesignFileTests();
             FrameTests();
@@ -152,6 +153,97 @@ namespace Dutchman.Export.Tests
             JArr none = Timeline.Build(new List<TreeItem> { Item(1, "Annotations", "DetailCabinet", Item(17, "Notes", "NotesAreaFtrFolder"), Item(18, "Notes1___EndTag___", "NotesAreaFtrFolder")) }, "Default", notes);
             Check(none.Count == 0 && notes.NotFeatures.Count == 3, "the folders inside Annotations are not features");
         }
+
+        // ---- whole features ----
+
+        private static SketchCurve Line(double x1, double y1, double x2, double y2)
+        {
+            return new SketchCurve { Kind = "swSketchLINE", Start = new[] { x1, y1 }, End = new[] { x2, y2 } };
+        }
+
+        /// <summary>A 40 x 20 mm rectangle on the front plane, with its corner in the origin.</summary>
+        private static TreeItem Rectangle(int id)
+        {
+            SketchData data = new SketchData { ModelToSketch = new double[] { 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0 } };
+            data.Curves.AddRange(new[] { Line(0, 0, 0.04, 0), Line(0.04, 0, 0.04, 0.02), Line(0.04, 0.02, 0, 0.02), Line(0, 0.02, 0, 0) });
+            TreeItem item = Item(id, "Sketch" + id, "ProfileFeature");
+            item.Data = data;
+            return item;
+        }
+
+        private static TreeItem Extrude(int id, string name, string type, Action<ExtrudeData> change)
+        {
+            TreeItem item = Item(id, name, type, Rectangle(id + 100));
+            ExtrudeData data = new ExtrudeData
+            {
+                IsBase = type == "Extrusion", IsBoss = type == "Boss", Merge = type == "Cut", Start = "swStartSketchPlane",
+                First = new ExtrudeSide { EndCondition = "swEndCondBlind", Depth = 0.01 }
+            };
+            if (change != null) change(data);
+            item.Data = data;
+            return item;
+        }
+
+        /// <summary>The last feature of a part, as the model has it.</summary>
+        private static JObj Last(params TreeItem[] tree)
+        {
+            JArr timeline = Timeline.Build(tree, "Default", new ExportContext());
+            return (JObj)timeline[timeline.Count - 1];
+        }
+
+        private static void ExtrudeFeatureTests()
+        {
+            TreeItem block = Extrude(1, "Block", "Extrusion", null);
+            string s = W(Last(block));
+            Check(s == "{\"id\":\"t2\",\"name\":\"Block\",\"kind\":\"extrude\",\"suppressed\":false,\"sketch\":\"t1\",\"profiles\":[{\"loops\":[{\"outer\":true,\"curves\":[\"l1\",\"l2\",\"l3\",\"l4\"]}]}],\"operation\":\"new\",\"extent\":{\"type\":\"distance\",\"distance_mm\":10,\"direction\":\"positive\"},\"taper_deg\":0,\"body_name\":\"Block\"}", "block: " + s);
+            s = W(Last(block, Extrude(2, "Cut1", "Cut", null)));
+            Check(s.Contains("\"operation\":\"cut\"") && s.Contains("\"direction\":\"negative\"") && !s.Contains("targets"), "a cut goes against the normal: " + s);
+            s = W(Last(block, Extrude(2, "Cut1", "Cut", delegate(ExtrudeData e) { e.Reversed = true; })));
+            Check(s.Contains("\"direction\":\"positive\""), "a reversed cut goes along it: " + s);
+            s = W(Last(block, Extrude(2, "Boss1", "Boss", delegate(ExtrudeData e) { e.Merge = true; })));
+            Check(s.Contains("\"operation\":\"join\"") && !s.Contains("body_name"), "a merged boss joins: " + s);
+            s = W(Last(Extrude(1, "Block", "Extrusion", delegate(ExtrudeData e) { e.First.Draft = true; e.First.DraftAngle = Math.PI / 36; })));
+            Check(s.Contains("\"taper_deg\":-5"), "an inward draft is negative: " + s);
+            s = W(Last(Extrude(1, "Block", "Extrusion", delegate(ExtrudeData e)
+            {
+                e.Reversed = true;
+                e.First.Draft = e.First.DraftOutward = true;
+                e.First.DraftAngle = Math.PI / 36;
+                e.Second = new ExtrudeSide { EndCondition = "swEndCondBlind", Depth = 0.03 };
+            })));
+            Check(s.Contains("\"distance_mm\":30,\"distance2_mm\":10") && s.Contains("\"taper_deg\":0,\"taper2_deg\":5"), "each side keeps its own depth and draft: " + s);
+
+            TreeItem second = Extrude(2, "Block2", "Boss", null);
+            Action<ExtrudeData> onBlock = delegate(ExtrudeData e) { e.Scoped = true; e.ScopeBodies.Add("Block"); };
+            s = W(Last(block, second, Extrude(3, "Cut1", "Cut", onBlock)));
+            Check(s.Contains("\"targets\":[\"Block\"]"), "a picked body is named: " + s);
+            s = W(Last(block, second, Extrude(3, "Cut1", "Cut", onBlock), Extrude(4, "Cut2", "Cut", delegate(ExtrudeData e) { e.Scoped = true; e.ScopeBodies.Add("Cut1"); })));
+            Check(s.Contains("\"targets\":[\"Block\"]"), "SolidWorks renames a body after its last feature, SolidCraft does not: " + s);
+            s = Reason(Last(block, second, Item(9, "Odd1", "Odd"), Extrude(3, "Cut1", "Cut", onBlock)));
+            Check(s.Contains("Odd1 is left out"), "after a feature that is left out, a picked body is not certain: " + s);
+
+            foreach (KeyValuePair<string, Action<ExtrudeData>> refused in new Dictionary<string, Action<ExtrudeData>>
+            {
+                { "thin", delegate(ExtrudeData e) { e.Thin = true; } },
+                { "picked contours", delegate(ExtrudeData e) { e.PickedContours = 1; } },
+                { "swStartOffset", delegate(ExtrudeData e) { e.Start = "swStartOffset"; } },
+                { "straight out", delegate(ExtrudeData e) { e.PickedDirection = true; } },
+                { "outside", delegate(ExtrudeData e) { e.FlipSideToCut = true; } },
+                { "swEndCondUpToNext", delegate(ExtrudeData e) { e.First.EndCondition = "swEndCondUpToNext"; } },
+                { "through all", delegate(ExtrudeData e) { e.First.EndCondition = "swEndCondThroughAll"; } },
+                { "adds or cuts", delegate(ExtrudeData e) { e.IsBase = false; } }
+            })
+            {
+                s = Reason(Last(Extrude(1, "Block", "Extrusion", refused.Value)));
+                Check(s.Contains(refused.Key), "left out with its reason, " + refused.Key + ": " + s);
+            }
+            TreeItem odd = Extrude(1, "Block", "Extrusion", null);
+            ((SketchData)odd.Children[0].Data).Curves[0].Kind = "swSketchSPLINE";
+            JArr timeline = Timeline.Build(new[] { odd }, "Default", new ExportContext());
+            Check(Reason((JObj)timeline[0]).Contains("swSketchSPLINE") && Reason((JObj)timeline[1]).Contains("Sketch101, is left out"), "a sketch with an unknown curve is left out, and so is what uses it");
+        }
+
+        private static string Reason(JObj item) { return (string)item.Get("kind") == "unsupported" ? (string)item.Get("reason") : "not left out: " + W(item); }
 
         private static void RolledBackTests()
         {

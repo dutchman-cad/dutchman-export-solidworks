@@ -44,6 +44,9 @@ namespace Dutchman.Export
             _plane = plane;
         }
 
+        /// <summary>The sketch's id in the model.</summary>
+        public string Id { get { return _id; } }
+
         private static JArr Mm(double x, double y) { return new JArr(Units.MToMm(x), Units.MToMm(y)); }
 
         public string AddLine(double x1, double y1, double x2, double y2, bool construction)

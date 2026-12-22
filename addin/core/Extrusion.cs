@@ -2,15 +2,6 @@ using System;
 
 namespace Dutchman.Export
 {
-    /// <summary>One direction of a SolidWorks extrude, as plain values.</summary>
-    public sealed class ExtrudeSide
-    {
-        /// <summary>SolidWorks' own name for the end condition, such as swEndCondBlind.</summary>
-        public string EndCondition;
-        /// <summary>In meters. For a mid-plane extrude it is the whole thickness.</summary>
-        public double Depth;
-    }
-
     /// <summary>Turns the ends of a SolidWorks boss or cut into the model's extent. What has no exact match is refused by name.</summary>
     public static class Extrusion
     {
@@ -36,6 +27,26 @@ namespace Dutchman.Export
                 throw new InvalidOperationException("the two directions end at " + first.EndCondition + " and " + second.EndCondition + ", which is not translated");
             // The model's first distance always goes along the normal.
             return new JObj().Add("type", "two_sides").Add("distance_mm", DepthMm(alongNormal ? first : second)).Add("distance2_mm", DepthMm(alongNormal ? second : first));
+        }
+
+        /// <summary>The sides' slope in degrees: positive when the shape widens away from the sketch, as in SolidCraft.</summary>
+        public static void AddTaper(JObj feature, ExtrudeSide first, ExtrudeSide second, bool alongNormal)
+        {
+            // The model's first distance always goes along the normal, and so does its first slope.
+            ExtrudeSide one = second == null || alongNormal ? first : second, two = one == first ? second : first;
+            feature.Add("taper_deg", TaperDeg(one));
+            string type = (string)((JObj)feature.Get("extent")).Get("type");
+            // An explicit zero, because SolidCraft would otherwise give the second side the slope of the first.
+            if (type == "two_sides") feature.Add("taper2_deg", TaperDeg(two));
+            else if (TaperDeg(first) != 0 && second != null) throw new InvalidOperationException("a draft on a feature that goes through all both ways is not translated");
+        }
+
+        private static double TaperDeg(ExtrudeSide side)
+        {
+            if (!side.Draft) return 0;
+            double degrees = Units.RadToDeg(side.DraftAngle);
+            if (!(degrees >= 0 && degrees < 90)) throw new InvalidOperationException("the draft angle is not between 0 and 90 degrees");
+            return side.DraftOutward ? degrees : -degrees;
         }
 
         private static double DepthMm(ExtrudeSide side)
